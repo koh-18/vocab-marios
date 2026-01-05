@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Mario Vocab – Mobile Friendly</title>
+<style>
+body { margin:0; background:black; overflow:hidden; font-family:Arial; }
+canvas { display:block; margin:auto; background:#87CEEB; border:3px solid black; }
+
+#startScreen, #quizBox, #gameOverBox, #winBox {
+  position:absolute; width:100%; text-align:center;
+  top:25%; color:white; font-size:34px;
+  text-shadow:2px 2px 3px black;
+}
+
+button { padding:12px 25px; font-size:22px; cursor:pointer; margin-top:15px; }
+#quizOptions button { font-size:18px; margin:8px; }
+
+#hud {
+  position:absolute; left:20px; top:10px;
+  color:white; font-size:22px;
+  text-shadow:2px 2px 2px black;
+}
+
+/* 半透明触控提示 */
+#touchHint {
+  position:absolute;
+  top:10px;
+  width:100%;
+  text-align:center;
+  color:white;
+  font-size:20px;
+  text-shadow:1px 1px 2px black;
+  opacity:0.7;
+  pointer-events:none;
+}
+
+/* 排行榜按钮和框 */
+#rankingBtn{
+  position:absolute; top:50px; right:20px;
+  padding:8px 12px; font-size:16px; z-index:10;
+}
+#rankingBox{
+  display:none;
+  position:absolute; top:100px; right:20px;
+  background:rgba(0,0,0,0.7); color:white;
+  padding:15px; font-size:16px;
+  border-radius:10px; max-width:220px;
+  white-space:pre-line;
+  z-index:10;
+}
+</style>
+</head>
+
+<body>
+<div id="startScreen">
+  <h1>🍄 MARIO VOCAB GAME</h1>
+  <p>Tap Left / Right to Move | Tap Top to Jump</p>
+  <button onclick="startGame()">START</button>
+</div>
+
+<canvas id="game" width="1200" height="600"></canvas>
+
+<div id="hud">Score: 0 | Words: 0 | Coins: 0 | ❤️❤️❤️</div>
+<div id="touchHint">Tap Left / Right to Move | Tap Top to Jump</div>
+
+<button id="rankingBtn">🏆 Ranking</button>
+<div id="rankingBox"></div>
+
+<div id="quizBox" style="display:none;">
+  <div id="quizWord"></div>
+  <div id="quizOptions"></div>
+</div>
+
+<div id="gameOverBox" style="display:none;">
+  💀 GAME OVER 💀<br>
+  <pre id="finalScore"></pre>
+  <button onclick="restart()">PLAY AGAIN</button>
+</div>
+
+<div id="winBox" style="display:none;">
+  🎉 YOU WIN 🎉<br>
+  <pre id="finalScoreWin"></pre>
+  <button onclick="restart()">PLAY AGAIN</button>
+</div>
+
+<!-- AUDIO -->
+<audio id="bgm" src="data:audio/mp3;base64,[BGM_BASE64]" loop></audio>
+<audio id="coinSound" src="data:audio/wav;base64,[COIN_BASE64]"></audio>
+<audio id="correctSound" src="data:audio/wav;base64,[CORRECT_BASE64]"></audio>
+<audio id="wrongSound" src="data:audio/wav;base64,[WRONG_BASE64]"></audio>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const bgm = document.getElementById("bgm");
+const coinSound = document.getElementById("coinSound");
+const correctSound = document.getElementById("correctSound");
+const wrongSound = document.getElementById("wrongSound");
+
+const hud = document.getElementById("hud");
+const quizBox = document.getElementById("quizBox");
+const quizWord = document.getElementById("quizWord");
+const quizOptions = document.getElementById("quizOptions");
+const gameOverBox = document.getElementById("gameOverBox");
+const winBox = document.getElementById("winBox");
+const finalScore = document.getElementById("finalScore");
+const finalScoreWin = document.getElementById("finalScoreWin");
+const hint = document.getElementById("touchHint");
+
+const rankingBtn = document.getElementById("rankingBtn");
+const rankingBox = document.getElementById("rankingBox");
+
+const WORLD_WIDTH = 3000;
+let camX = 0;
+let player = { x:100, y:450, w:40, h:40, dx:0, dy:0, onGround:false };
+const gravity = 0.6;
+
+const platforms = [
+  {x:0, y:500, w:3000, h:40},
+  {x:400, y:430, w:200, h:20},
+  {x:900, y:400, w:200, h:20},
+  {x:1400,y:370, w:200, h:20},
+  {x:1900,y:420, w:200, h:20},
+  {x:2400,y:390, w:200, h:20}
+];
+
+const wordBank = [
+  {w:"volume", m:"how much data we have"},
+  {w:"velocity", m:"speed data is accumulated"},
+  {w:"variety", m:"different formats from different sources"},
+  {w:"variability", m:"inconsistent data"},
+  {w:"veracity", m:"trust in the data"},
+  {w:"validity", m:"process to discard bad data"},
+  {w:"volatility", m:"tendency to change over time"},
+  {w:"vulnerability", m:"risk of data breach"},
+  {w:"visualization", m:"using charts and graphs"},
+  {w:"value", m:"improve business performance"}
+];
+
+let words=[], coins=[];
+function spawnWords(){
+  for(let i=0;i<6;i++){
+    let pick = wordBank[Math.floor(Math.random()*wordBank.length)];
+    words.push({x:400+i*400,y:350,w:100,h:40,word:pick.w,meaning:pick.m,collected:false});
+  }
+}
+function spawnCoins(){
+  for(let i=0;i<12;i++){
+    coins.push({x:300+i*230,y:320-(i%3)*40,r:12,collected:false,flash:0});
+  }
+}
+spawnWords(); spawnCoins();
+
+let score=0, collected=0, lives=3, coinCount=0;
+let started=false, paused=false, over=false;
+
+function startGame(){
+  document.getElementById("startScreen").style.display="none";
+  started=true; bgm.volume=0.4; bgm.play(); loop();
+}
+function restart(){ location.reload(); }
+
+let currentWord=null;
+function showQuiz(w){
+  paused=true; currentWord=w;
+  quizBox.style.display="block";
+  quizWord.innerHTML=`Meaning of <b>${w.word}</b>?`;
+  let options=[w.meaning];
+  while(options.length<3){
+    let pick=wordBank[Math.floor(Math.random()*wordBank.length)].m;
+    if(!options.includes(pick)) options.push(pick);
+  }
+  options.sort(()=>Math.random()-0.5);
+  quizOptions.innerHTML="";
+  options.forEach(o=>{
+    let btn=document.createElement("button");
+    btn.innerText=o;
+    btn.onclick=()=>selectAnswer(o);
+    quizOptions.appendChild(btn);
+  });
+}
+
+/* 保存分数到 localStorage 并排序 Top 5，加入名字 */
+function saveScore(score){
+  let name = prompt("Enter your name:","Player") || "Player";
+  let scores = JSON.parse(localStorage.getItem("marioVocabScores")||"[]");
+  scores.push({name, score});
+  scores.sort((a,b)=>b.score - a.score);
+  if(scores.length>5) scores = scores.slice(0,5);
+  localStorage.setItem("marioVocabScores", JSON.stringify(scores));
+  return scores;
+}
+
+/* 显示排行榜名字 + 分数 */
+function showRanking(){
+  let scores = JSON.parse(localStorage.getItem("marioVocabScores") || "[]");
+  if(scores.length === 0) return "🏆 No scores yet";
+  return "🏆 Top Scores:\n" + scores.map((s,i)=>`${i+1}. ${s.name}: ${s.score}`).join("\n");
+}
+
+/* 排行榜按钮 */
+rankingBtn.addEventListener("click", ()=>{
+  rankingBox.innerText = showRanking();
+  rankingBox.style.display = rankingBox.style.display === "none" ? "block" : "none";
+});
+
+function selectAnswer(ans){
+  if(ans===currentWord.meaning){ score+=10; correctSound.play(); }
+  else{ lives--; wrongSound.play(); }
+  collected++; quizBox.style.display="none"; paused=false;
+  if(lives<=0) endGame();
+  if(collected>=words.length) winGame();
+}
+
+function endGame(){ 
+  over=true; bgm.pause(); 
+  saveScore(score);
+  finalScore.innerText = `Final Score: ${score} | Coins: ${coinCount} | Words Collected: ${collected}\n${showRanking()}`;
+  gameOverBox.style.display="block"; 
+}
+
+function winGame(){ 
+  over=true; bgm.pause(); 
+  saveScore(score);
+  finalScoreWin.innerText = `Final Score: ${score} | Coins: ${coinCount} | Words Collected: ${collected}\n${showRanking()}`;
+  winBox.style.display="block"; 
+}
+
+let keys={};
+document.addEventListener("keydown",e=>keys[e.code]=true);
+document.addEventListener("keyup",e=>keys[e.code]=false);
+
+/* 📱 全屏触控 + 隐藏提示 */
+canvas.addEventListener("touchstart", e => {
+  hint.style.display = "none"; // 第一次触屏隐藏提示
+  e.preventDefault();
+  const touch = e.touches[0];
+  const x = touch.clientX;
+  const y = touch.clientY;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+
+  if (y < h * 0.4) { 
+    if (player.onGround) {
+      keys["ArrowUp"] = true;
+      setTimeout(()=>keys["ArrowUp"]=false,120);
+    }
+  } else if (x < w / 2) keys["ArrowLeft"] = true;
+  else keys["ArrowRight"] = true;
+});
+
+canvas.addEventListener("touchend", e => {
+  keys["ArrowLeft"] = false;
+  keys["ArrowRight"] = false;
+});
+
+function loop(){
+  if(!started||over) return;
+  requestAnimationFrame(loop);
+  if(paused) return;
+
+  player.dx=0;
+  if(keys["ArrowRight"]) player.dx=6;
+  if(keys["ArrowLeft"]) player.dx=-6;
+  if(keys["ArrowUp"]&&player.onGround){ player.dy=-12; player.onGround=false; }
+
+  player.dy+=gravity;
+  player.x+=player.dx; player.y+=player.dy;
+  player.onGround=false;
+
+  for(let p of platforms){
+    if(player.x<p.x+p.w && player.x+player.w>p.x &&
+       player.y+player.h<=p.y+10 && player.y+player.h+player.dy>=p.y){
+      player.y=p.y-player.h; player.dy=0; player.onGround=true;
+    }
+  }
+
+  camX=Math.max(0,Math.min(player.x-canvas.width/2,WORLD_WIDTH-canvas.width));
+
+  for(let w of words){
+    if(!w.collected && player.x<w.x+w.w && player.x+player.w>w.x &&
+       player.y<w.y+w.h && player.y+player.h>w.y){
+      w.collected=true; showQuiz(w);
+    }
+  }
+
+  for(let c of coins){
+    if(!c.collected && Math.abs(player.x-c.x)<30 && Math.abs(player.y-c.y)<30){
+      c.collected=true; score+=5; coinCount++; coinSound.play();
+    }
+  }
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#87CEEB"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="green"; platforms.forEach(p=>ctx.fillRect(p.x-camX,p.y,p.w,p.h));
+  ctx.fillStyle="yellow"; ctx.font="22px Arial";
+  words.forEach(w=>{ if(!w.collected) ctx.fillText(w.word,w.x-camX,w.y); });
+  coins.forEach(c=>{
+    if(!c.collected){
+      c.flash+=0.1;
+      ctx.fillStyle=c.flash%1<0.5?"gold":"#FFD700";
+      ctx.beginPath(); ctx.arc(c.x-camX,c.y,c.r,0,Math.PI*2); ctx.fill();
+    }
+  });
+  ctx.fillStyle="red";
+  ctx.fillRect(player.x-camX,player.y,player.w,player.h);
+
+  hud.innerText=`Score:${score} | Words:${collected}/${words.length} | Coins:${coinCount} | ${"❤️".repeat(lives)}`;
+}
+</script>
+</body>
+</html>
